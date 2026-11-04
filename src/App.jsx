@@ -1311,58 +1311,67 @@ function HabitDetails({
   onBack,
   onEdit,
 }) {
-  const [period, setPeriod] = useState("90");
+  const [fromInput, setFromInput] = useState("");
+  const [toInput, setToInput] = useState("");
 
   const today = dateKey();
 
-  const days90 = useMemo(
-    () => getDateRange(DETAIL_DAYS),
-    []
-  );
+  const firstKey = firstRecordKey(habit);
 
-  const allDates = useMemo(() => {
-    const keys = Object.keys(habit.records);
+  const unit = habit.unit || "";
 
-    if (keys.length === 0) {
-      return [];
-    }
+  /*
+   Average achievement (0-100%, capped per day) between two
+   dates, inclusive. A day with no entry counts as 0%, the
+   same way the daily score treats a habit with no record.
+  */
+  const averageBetween = (a, b) => {
+    const lo = a <= b ? a : b;
+    const hi = a <= b ? b : a;
 
-    const sorted = keys.sort();
+    const end = parseDateKey(hi);
 
-    const start = parseDateKey(sorted[0]);
-    const end = new Date();
-
-    const dates = [];
-
-    let cursor = new Date(start);
+    let cursor = parseDateKey(lo);
+    let total = 0;
+    let count = 0;
 
     while (cursor <= end) {
-      dates.push(dateKey(cursor));
+      total += clampedIntensity(
+        habit,
+        habit.records[dateKey(cursor)]
+      );
+
+      count += 1;
       cursor = addDays(cursor, 1);
 
-      if (dates.length > 10000) break;
+      if (count > 20000) break;
     }
 
-    return dates;
-  }, [habit.records]);
+    return {
+      count,
+      average: count > 0 ? total / count : null,
+    };
+  };
 
-  const activeDates =
-    period === "90" ? days90 : allDates;
-
-  const stats = calculateStats(
-    habit,
-    habit.records,
-    activeDates
+  const allTime = useMemo(
+    () =>
+      firstKey ? averageBetween(firstKey, today) : null,
+    [habit, firstKey, today]
   );
 
-  const firstKey = firstRecordKey(habit);
+  const range = useMemo(() => {
+    if (!firstKey) return { count: 0, average: null };
+
+    return averageBetween(
+      fromInput || firstKey,
+      toInput || today
+    );
+  }, [habit, fromInput, toInput, firstKey, today]);
 
   const months = useMemo(
     () => (firstKey ? buildMonthList(firstKey, today) : []),
     [firstKey, today]
   );
-
-  const unit = habit.unit || "";
 
   const getCell = (key) => {
     const record = habit.records[key];
@@ -1436,93 +1445,67 @@ function HabitDetails({
         <>
           <section className="dt-panel">
             <div className="dt-panel-head">
-              <span className="dt-panel-title">
-                Statistics
-              </span>
-
-              <div className="segmented-control">
-                <button
-                  className={
-                    period === "90" ? "active" : ""
-                  }
-                  onClick={() => setPeriod("90")}
-                >
-                  90 days
-                </button>
-
-                <button
-                  className={
-                    period === "all" ? "active" : ""
-                  }
-                  onClick={() => setPeriod("all")}
-                >
-                  All history
-                </button>
-              </div>
+              <span className="dt-panel-title">Averages</span>
             </div>
 
             <div className="dt-tiles">
               <Tile
                 primary
-                label="Completion"
-                value={`${Math.round(
-                  stats.completionRate
-                )}%`}
-                hint={`${stats.completedDays} of ${stats.totalDays} days`}
+                label="All-time average"
+                value={
+                  allTime.average === null
+                    ? "—"
+                    : `${formatScore(allTime.average)}%`
+                }
+                hint={`${allTime.count} day${
+                  allTime.count === 1 ? "" : "s"
+                } tracked`}
               />
 
-              <Tile
-                label="Current streak"
-                value={`${stats.currentStreak} day${
-                  stats.currentStreak === 1 ? "" : "s"
-                }`}
-              />
-
-              <Tile
-                label="Longest streak"
-                value={`${stats.longestStreak} day${
-                  stats.longestStreak === 1 ? "" : "s"
-                }`}
-              />
-
-              <Tile
-                label="Avg achievement"
-                value={`${Math.round(
-                  stats.averageAchievement
-                )}%`}
-              />
-
-              <Tile
-                label="Missed days"
-                value={stats.missedDays}
-              />
-
-              {habit.type === "numeric" && (
-                <>
-                  <Tile
-                    label="Daily average"
-                    value={`${formatNumber(
-                      stats.averageValue
-                    )} ${unit}`}
-                  />
-
-                  <Tile
-                    label="Total"
-                    value={`${formatNumber(
-                      stats.totalValue
-                    )} ${unit}`}
-                  />
-
-                  <Tile
-                    label="Best day"
-                    value={
-                      stats.bestDay
-                        ? formatShortDate(stats.bestDay)
-                        : "—"
+              <div className="dt-calc">
+                <label>
+                  From
+                  <input
+                    type="date"
+                    value={fromInput || firstKey}
+                    min={firstKey}
+                    max={today}
+                    onChange={(event) =>
+                      setFromInput(event.target.value)
                     }
                   />
-                </>
-              )}
+                </label>
+
+                <label>
+                  To
+                  <input
+                    type="date"
+                    value={toInput || today}
+                    min={firstKey}
+                    max={today}
+                    onChange={(event) =>
+                      setToInput(event.target.value)
+                    }
+                  />
+                </label>
+
+                <div className="dt-calc-result">
+                  <span className="dt-tile-label">
+                    Custom average
+                  </span>
+
+                  <strong>
+                    {range.average === null
+                      ? "—"
+                      : `${formatScore(range.average)}%`}
+                  </strong>
+
+                  <span className="dt-tile-hint">
+                    {range.count} day
+                    {range.count === 1 ? "" : "s"}
+                  </span>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1540,7 +1523,7 @@ function HabitDetails({
 
           <p>
             Start tracking this habit and your calendar
-            and statistics will appear here.
+            and averages will appear here.
           </p>
         </div>
       )}
