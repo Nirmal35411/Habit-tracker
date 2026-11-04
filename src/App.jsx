@@ -1333,13 +1333,17 @@ function HabitDetails({
 
     let cursor = parseDateKey(lo);
     let total = 0;
+    let totalValue = 0;
     let count = 0;
 
     while (cursor <= end) {
-      total += clampedIntensity(
-        habit,
-        habit.records[dateKey(cursor)]
-      );
+      const record = habit.records[dateKey(cursor)];
+
+      total += clampedIntensity(habit, record);
+
+      if (record && habit.type === "numeric") {
+        totalValue += numericValue(record);
+      }
 
       count += 1;
       cursor = addDays(cursor, 1);
@@ -1350,7 +1354,22 @@ function HabitDetails({
     return {
       count,
       average: count > 0 ? total / count : null,
+      averageValue: count > 0 ? totalValue / count : null,
     };
+  };
+
+  /*
+   Numeric habits show the average amount (e.g. "2.5 hours");
+   yes/no habits show the average as a percentage.
+  */
+  const showAverage = (result) => {
+    if (result.average === null) return "—";
+
+    if (habit.type === "numeric") {
+      return `${formatNumber(result.averageValue)} ${unit}`.trim();
+    }
+
+    return `${formatScore(result.average)}%`;
   };
 
   const allTime = useMemo(
@@ -1452,11 +1471,7 @@ function HabitDetails({
               <Tile
                 primary
                 label="All-time average"
-                value={
-                  allTime.average === null
-                    ? "—"
-                    : `${formatScore(allTime.average)}%`
-                }
+                value={showAverage(allTime)}
                 hint={`${allTime.count} day${
                   allTime.count === 1 ? "" : "s"
                 } tracked`}
@@ -1495,9 +1510,7 @@ function HabitDetails({
                   </span>
 
                   <strong>
-                    {range.average === null
-                      ? "—"
-                      : `${formatScore(range.average)}%`}
+                    {showAverage(range)}
                   </strong>
 
                   <span className="dt-tile-hint">
