@@ -1998,3 +1998,118 @@ h3 {
     padding: 14px;
   }
 }
+
+/* =========================================================
+   MONTH AVERAGES
+========================================================= */
+
+.dt-month-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+
+  margin: 0 0 14px;
+}
+
+.dt-month-head .dt-month-title {
+  margin: 0;
+}
+
+.dt-month-avg {
+  color: var(--text-soft);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.dt-month-avg strong {
+  color: var(--primary-dark);
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.month-avg {
+  margin-top: 4px;
+
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.month-avg strong {
+  color: var(--text-soft);
+  font-weight: 800;
+}
+
+.ds-month-avg {
+  margin: -6px 0 10px;
+}
+
+/* =========================================================
+   NEGATIVE-WEIGHT HABITS (red theme)
+========================================================= */
+
+.habit-negative {
+  border-color: #fecaca;
+  background: #fffafa;
+}
+
+.habit-negative .progress-fill {
+  background: var(--danger);
+}
+
+.habit-negative .today-percent,
+.habit-negative .view-details {
+  color: var(--danger);
+}
+
+.habit-negative .heat-cell.heat-partial,
+.habit-negative .heat-cell.heat-complete {
+  background: color-mix(
+    in srgb,
+    #fdeaea calc(100% - var(--intensity)),
+    #dc2626 var(--intensity)
+  );
+}
+
+.habit-negative .complete-button {
+  background: #fdf2f2;
+  color: #991b1b;
+}
+
+.habit-negative .complete-button:hover,
+.habit-negative .complete-button-done {
+  background: var(--danger-soft);
+}
+
+.habit-negative .numeric-entry input:focus {
+  border-color: #fca5a5;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1);
+}
+
+.dt-negative .dt-tile-primary {
+  background: var(--danger-soft);
+  border-color: #fecaca;
+}
+
+.dt-negative .dt-tile-primary .dt-tile-label {
+  color: var(--danger);
+}
+
+.dt-negative .dt-month-avg strong {
+  color: var(--danger);
+}
+
+.dt-negative .dt-calc input:focus {
+  border-color: #fca5a5;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1);
+}
+
+.dt-legend-bar-negative {
+  background: linear-gradient(
+    to right,
+    rgba(220, 38, 38, 0.1),
+    rgba(220, 38, 38, 1)
+  );
+}
