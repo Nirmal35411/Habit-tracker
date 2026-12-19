@@ -216,12 +216,20 @@ const DAY_SCORES_PATH = (uid) =>
 const DAY_SCORE_PATH = (uid, date) =>
   doc(db, "users", uid, "dailyScores", date);
 
-function habitWeight(habit) {
-  const weight = Number(habit.weight);
+function normalizeWeight(value) {
+  const weight = Number(value);
 
-  return Number.isFinite(weight) && weight > 0
+  return Number.isFinite(weight) && weight !== 0
     ? weight
     : 1;
+}
+
+function habitWeight(habit) {
+  return normalizeWeight(habit.weight);
+}
+
+function isNegativeHabit(habit) {
+  return habitWeight(habit) < 0;
 }
 
 function roundScore(value) {
@@ -251,7 +259,13 @@ function firstRecordKey(habit) {
 }
 
 /*
- * score = sum(weight * completion%) / sum(weight)
+ * score = sum(weight * completion%) / sum(positive weights)
+ *
+ * A habit with a negative weight takes points away when it
+ * is done. The total of the positive weights is the
+ * maximum score, so a perfect day is still 100%. The result
+ * never goes below 0%. With no negative weights this is
+ * exactly sum(weight * completion%) / sum(weight).
  *
  * Boolean habits count as 0% or 100%.
  * Numeric habits use their exact % (capped at 100% so one
@@ -282,12 +296,13 @@ function calculateDayScore(habits, key, starts = null) {
     );
 
     weighted += weight * percent;
-    totalWeight += weight;
+
+    if (weight > 0) totalWeight += weight;
   }
 
   if (totalWeight <= 0) return null;
 
-  return weighted / totalWeight;
+  return Math.min(100, Math.max(0, weighted / totalWeight));
 }
 
 async function loadDayScores(uid, source = "server") {
@@ -309,6 +324,81 @@ async function loadDayScores(uid, source = "server") {
   return scores;
 }
 
+function monthPrefix(year, month) {
+  return `${year}-${String(month + 1).padStart(2, "0")}-`;
+}
+
+/* Average of the saved day scores of one month, or null. */
+function monthScoreAverage(scores, year, month, today) {
+  const prefix = monthPrefix(year, month);
+
+  let total = 0;
+  let count = 0;
+
+  for (const key of Object.keys(scores)) {
+    if (key > today || !key.startsWith(prefix)) continue;
+
+    total += scores[key];
+    count += 1;
+  }
+
+  return count > 0 ? total / count : null;
+}
+
+/*
+ * Average of one habit in one month, as display text, or null.
+ * Counted from the first day of the month (or the habit's
+ * first entry if later) up to the end of the month (or today).
+ * Days without an entry count as 0%, like the habit's other
+ * averages. Numeric habits show the average amount per day,
+ * yes/no habits show a percentage.
+ */
+function habitMonthAverage(habit, year, month, today) {
+  const first = firstRecordKey(habit);
+
+  if (!first) return null;
+
+  const monthStart = dateKey(new Date(year, month, 1));
+  const monthEnd = dateKey(new Date(year, month + 1, 0));
+
+  const lo = monthStart > first ? monthStart : first;
+  const hi = monthEnd < today ? monthEnd : today;
+
+  if (lo > hi) return null;
+
+  const end = parseDateKey(hi);
+
+  let cursor = parseDateKey(lo);
+  let total = 0;
+  let totalValue = 0;
+  let count = 0;
+
+  while (cursor <= end) {
+    const record = habit.records[dateKey(cursor)];
+
+    total += clampedIntensity(habit, record);
+
+    if (record && habit.type === "numeric") {
+      totalValue += numericValue(record);
+    }
+
+    count += 1;
+    cursor = addDays(cursor, 1);
+
+    if (count > 400) break;
+  }
+
+  if (count === 0) return null;
+
+  if (habit.type === "numeric") {
+    return `${formatNumber(totalValue / count)} ${
+      habit.unit || ""
+    }`.trim();
+  }
+
+  return `${formatScore(total / count)}%`;
+}
+
 const WEEKDAY_LABELS = [
   "Mon",
   "Tue",
@@ -319,7 +409,7 @@ const WEEKDAY_LABELS = [
   "Sun",
 ];
 
-function scoreCellStyle(score) {
+function scoreCellStyle(score, negative = false) {
   const ratio = Math.min(
     1,
     Math.max(0, Number(score) / 100)
@@ -327,8 +417,10 @@ function scoreCellStyle(score) {
 
   const alpha = 0.1 + ratio * 0.9;
 
+  const rgb = negative ? "220, 38, 38" : "22, 163, 74";
+
   return {
-    background: `rgba(22, 163, 74, ${alpha.toFixed(3)})`,
+    background: `rgba(${rgb}, ${alpha.toFixed(3)})`,
     color: alpha > 0.55 ? "#ffffff" : "#172033",
   };
 }
@@ -375,6 +467,8 @@ function MonthCalendar({
   month,
   today,
   getCell,
+  monthAverage = null,
+  negative = false,
 }) {
   const label = new Date(year, month, 1).toLocaleDateString(
     undefined,
@@ -400,7 +494,15 @@ function MonthCalendar({
 
   return (
     <div className="dt-month">
-      <h3 className="dt-month-title">{label}</h3>
+      <div className="dt-month-head">
+        <h3 className="dt-month-title">{label}</h3>
+
+        {monthAverage !== null && (
+          <span className="dt-month-avg">
+            Avg <strong>{monthAverage}</strong>
+          </span>
+        )}
+      </div>
 
       <div className="dt-weekdays">
         {WEEKDAY_LABELS.map((name) => (
@@ -434,7 +536,7 @@ function MonthCalendar({
               }`}
               style={
                 hasData
-                  ? scoreCellStyle(info.intensity)
+                  ? scoreCellStyle(info.intensity, negative)
                   : undefined
               }
               title={
@@ -458,11 +560,15 @@ function MonthCalendar({
   );
 }
 
-function CalendarLegend() {
+function CalendarLegend({ negative = false }) {
   return (
     <div className="dt-legend">
       <span>0%</span>
-      <span className="dt-legend-bar" />
+      <span
+        className={`dt-legend-bar ${
+          negative ? "dt-legend-bar-negative" : ""
+        }`}
+      />
       <span>100%</span>
       <span className="dt-legend-none" />
       <span>No data</span>
@@ -470,7 +576,13 @@ function CalendarLegend() {
   );
 }
 
-function CalendarSection({ months, today, getCell }) {
+function CalendarSection({
+  months,
+  today,
+  getCell,
+  getMonthAverage = null,
+  negative = false,
+}) {
   return (
     <section className="dt-calendar">
       <div className="section-heading">
@@ -480,7 +592,7 @@ function CalendarSection({ months, today, getCell }) {
           <h2>Every day, month by month</h2>
         </div>
 
-        <CalendarLegend />
+        <CalendarLegend negative={negative} />
       </div>
 
       <div className="dt-months">
@@ -491,6 +603,12 @@ function CalendarSection({ months, today, getCell }) {
             month={month}
             today={today}
             getCell={getCell}
+            negative={negative}
+            monthAverage={
+              getMonthAverage
+                ? getMonthAverage(year, month)
+                : null
+            }
           />
         ))}
       </div>
@@ -582,6 +700,19 @@ function DayScoreDetails({ scores, today, onBack }) {
     };
   };
 
+  const getMonthAverage = (year, month) => {
+    const average = monthScoreAverage(
+      scores,
+      year,
+      month,
+      today
+    );
+
+    return average === null
+      ? "—"
+      : `${formatScore(average)}%`;
+  };
+
   return (
     <div className="details-page dt-page">
       <div className="details-header">
@@ -669,6 +800,7 @@ function DayScoreDetails({ scores, today, onBack }) {
         months={months}
         today={today}
         getCell={getCell}
+        getMonthAverage={getMonthAverage}
       />
     </div>
   );
@@ -1005,6 +1137,17 @@ function HabitCard({
 
   const days = getDateRange(MAIN_DAYS);
 
+  const negative = isNegativeHabit(habit);
+
+  const nowDate = new Date();
+
+  const monthAverage = habitMonthAverage(
+    habit,
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    today
+  );
+
   const [menuOpen, setMenuOpen] = useState(false);
 
   const handleNumericChange = (event) => {
@@ -1020,7 +1163,7 @@ function HabitCard({
     <article
       className={`habit-card ${
         isDragging ? "habit-dragging" : ""
-      }`}
+      } ${negative ? "habit-negative" : ""}`}
       draggable
       onDragStart={(event) =>
         onDragStart(event, habit.id)
@@ -1148,6 +1291,12 @@ function HabitCard({
                 {todayCompleted
                   ? "Completed"
                   : "Not completed"}
+              </div>
+            )}
+
+            {monthAverage !== null && (
+              <div className="month-avg">
+                This month avg: <strong>{monthAverage}</strong>
               </div>
             )}
           </div>
@@ -1392,6 +1541,9 @@ function HabitDetails({
     [firstKey, today]
   );
 
+  const getMonthAverage = (year, month) =>
+    habitMonthAverage(habit, year, month, today) ?? "—";
+
   const getCell = (key) => {
     const record = habit.records[key];
 
@@ -1426,7 +1578,11 @@ function HabitDetails({
   };
 
   return (
-    <div className="details-page dt-page">
+    <div
+      className={`details-page dt-page ${
+        isNegativeHabit(habit) ? "dt-negative" : ""
+      }`}
+    >
       <div className="details-header">
         <button
           className="back-button"
@@ -1526,6 +1682,8 @@ function HabitDetails({
             months={months}
             today={today}
             getCell={getCell}
+            getMonthAverage={getMonthAverage}
+            negative={isNegativeHabit(habit)}
           />
         </>
       ) : (
@@ -1665,7 +1823,7 @@ function HabitModal({
               Number(referenceAmount) || 0
             )
           : 1,
-      weight: Math.max(0.01, Number(weight) || 1),
+      weight: normalizeWeight(weight),
     });
 
     setSaving(false);
@@ -1779,7 +1937,6 @@ function HabitModal({
             Weight
             <input
               type="number"
-              min="0.01"
               step="any"
               value={weight}
               onChange={(event) =>
@@ -1789,8 +1946,10 @@ function HabitModal({
 
             <span className="input-help">
               How much this habit counts towards the daily
-              score. Changes apply from today onward; scores
-              of past days never change.
+              score. Use a negative number for a habit that
+              should lower the score when you do it. Changes
+              apply from today onward; scores of past days
+              never change.
             </span>
           </label>
 
@@ -1843,7 +2002,7 @@ function WeightsModal({ habits, onClose, onSave }) {
   const parsed = habits.map((habit) => {
     const number = Number(values[habit.id]);
 
-    return Number.isFinite(number) && number > 0
+    return Number.isFinite(number) && number !== 0
       ? number
       : null;
   });
@@ -1851,7 +2010,10 @@ function WeightsModal({ habits, onClose, onSave }) {
   const valid = parsed.every((value) => value !== null);
 
   const total = valid
-    ? parsed.reduce((sum, value) => sum + value, 0)
+    ? parsed.reduce(
+        (sum, value) => (value > 0 ? sum + value : sum),
+        0
+      )
     : 0;
 
   const save = async (event) => {
@@ -1910,13 +2072,12 @@ function WeightsModal({ habits, onClose, onSave }) {
                       ? `${formatScore(
                           (parsed[index] / total) * 100
                         )}% of the score`
-                      : "Enter a number above 0"}
+                      : "Enter a number other than 0"}
                   </span>
                 </div>
 
                 <input
                   type="number"
-                  min="0.01"
                   step="any"
                   value={values[habit.id]}
                   onChange={(event) =>
@@ -2251,8 +2412,7 @@ export default function App() {
       unit: data.unit || "",
       referenceAmount:
         Number(data.referenceAmount) || 1,
-      weight:
-        Math.max(0.01, Number(data.weight) || 1),
+      weight: normalizeWeight(data.weight),
       order:
         existing?.order ??
         habits.length,
@@ -2930,6 +3090,17 @@ export default function App() {
     [dayScores, habits.length, today, todayScore]
   );
 
+  const currentMonthScoreAverage = useMemo(() => {
+    const now = parseDateKey(today);
+
+    return monthScoreAverage(
+      scoresForCalendar,
+      now.getFullYear(),
+      now.getMonth(),
+      today
+    );
+  }, [scoresForCalendar, today]);
+
   const selectedHabit =
     selectedHabitId
       ? habits.find(
@@ -3124,6 +3295,15 @@ export default function App() {
             <div className="summary-percent">
               {formatScore(todayScore)}%
             </div>
+
+            {currentMonthScoreAverage !== null && (
+              <div className="month-avg ds-month-avg">
+                This month avg:{" "}
+                <strong>
+                  {formatScore(currentMonthScoreAverage)}%
+                </strong>
+              </div>
+            )}
 
             <div className="summary-track">
               <div
